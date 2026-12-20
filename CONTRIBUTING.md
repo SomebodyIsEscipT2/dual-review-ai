@@ -1,12 +1,12 @@
-# Contributing to Google Code Review AI
+# Contributing to Dual Review AI
 
 Thanks for your interest in contributing! Here's how to get started.
 
 ## Development Setup
 
 ```bash
-git clone https://github.com/escipionpedroza147-commits/google-code-review-ai.git
-cd google-code-review-ai
+git clone https://github.com/SomebodyIsEscipT2/dual-review-ai.git
+cd dual-review-ai
 python3 -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt

@@ -1,4 +1,4 @@
-"""Google Code Review AI — FastAPI application."""
+"""Dual Review AI — FastAPI application."""
 
 import logging
 from contextlib import asynccontextmanager
@@ -17,20 +17,20 @@ async def lifespan(app: FastAPI):
         level=getattr(logging, settings.log_level.upper(), logging.INFO),
         format="%(asctime)s | %(name)s | %(levelname)s | %(message)s",
     )
-    logger = logging.getLogger("google-code-review-ai")
-    logger.info("🚀 Google Code Review AI starting up")
+    logger = logging.getLogger("dual-review-ai")
+    logger.info("🚀 Dual Review AI starting up")
     logger.info(f"   Provider: {settings.default_provider}")
     logger.info(f"   Host: {settings.host}:{settings.port}")
     logger.info(f"   Gemini configured: {bool(settings.gemini_api_key)}")
     logger.info(f"   OpenAI configured: {bool(settings.openai_api_key)}")
     logger.info(f"   GitHub webhook: {bool(settings.github_webhook_secret)}")
     yield
-    logger.info("👋 Google Code Review AI shutting down")
+    logger.info("👋 Dual Review AI shutting down")
 
 
 app = FastAPI(
-    title="Google Code Review AI",
-    description="AI-powered code review with the precision of a Google Staff Engineer",
+    title="Dual Review AI",
+    description="Self-hosted AI code review: static analysis plus Gemini or OpenAI review",
     version="1.0.0",
     lifespan=lifespan,
 )

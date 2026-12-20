@@ -1,14 +1,14 @@
-# 🔍 Google Code Review AI
+# 🔍 Dual Review AI
 
-> AI-powered code review with the precision of a Google Staff Engineer.
+> Self-hosted AI code review: free static analysis plus an AI review pass on your own Gemini or OpenAI key.
 
 [![Python 3.9+](https://img.shields.io/badge/python-3.9+-blue.svg)](https://www.python.org/downloads/)
 [![FastAPI](https://img.shields.io/badge/FastAPI-0.110+-green.svg)](https://fastapi.tiangolo.com/)
-[![Tests](https://img.shields.io/badge/tests-237%20passing-brightgreen.svg)](https://github.com/SomebodyIsEscipT2/google-code-review-ai/actions)
-[![CI](https://github.com/SomebodyIsEscipT2/google-code-review-ai/actions/workflows/tests.yml/badge.svg)](https://github.com/SomebodyIsEscipT2/google-code-review-ai/actions)
+[![Tests](https://img.shields.io/badge/tests-237%20passing-brightgreen.svg)](https://github.com/SomebodyIsEscipT2/dual-review-ai/actions)
+[![CI](https://github.com/SomebodyIsEscipT2/dual-review-ai/actions/workflows/tests.yml/badge.svg)](https://github.com/SomebodyIsEscipT2/dual-review-ai/actions)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**Every PR reviewed like a Staff Engineer saw it — automatically.** Google Code Review AI is a self-hosted review engine that combines free static analysis with deep AI-powered review to catch security flaws, logic bugs, and architecture issues before they hit production.
+**Every PR gets a careful second look — automatically.** Dual Review AI is a self-hosted review engine that combines free static analysis with deep AI-powered review to catch security flaws, logic bugs, and architecture issues before they hit production.
 
 ## The Problem
 
@@ -16,7 +16,7 @@ Code reviews are inconsistent. Junior devs miss security flaws. Senior devs don'
 
 ## The Solution
 
-**Google Code Review AI** combines free static analysis with deep AI-powered review to catch what humans and linters miss — before it hits production. Hook it into your GitHub PRs, CI pipeline, or call it directly as an API. Static checks cost nothing; AI review runs on your own Gemini or OpenAI key.
+**Dual Review AI** combines free static analysis with deep AI-powered review to catch what humans and linters miss — before it hits production. Hook it into your GitHub PRs, CI pipeline, or call it directly as an API. Static checks cost nothing; AI review runs on your own Gemini or OpenAI key.
 
 ### What It Does
 
@@ -33,8 +33,8 @@ Code reviews are inconsistent. Junior devs miss security flaws. Senior devs don'
 ## Quick Start
 
 ```bash
-git clone https://github.com/SomebodyIsEscipT2/google-code-review-ai.git
-cd google-code-review-ai
+git clone https://github.com/SomebodyIsEscipT2/dual-review-ai.git
+cd dual-review-ai
 pip install -r requirements.txt
 cp .env.example .env   # add GEMINI_API_KEY or OPENAI_API_KEY for AI review
 python main.py
@@ -124,7 +124,7 @@ Reviews only the changed lines — fast, focused, efficient.
 ## Architecture
 
 ```
-google-code-review-ai/
+dual-review-ai/
 ├── main.py                              # FastAPI server
 ├── config/
 │   └── settings.py                      # Env-based configuration

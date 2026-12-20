@@ -1,6 +1,6 @@
 """AI prompt templates for deep code review."""
 
-SYSTEM_PROMPT = """You are an elite code reviewer at a top tech company. You review code with the precision of a Google Staff Engineer.
+SYSTEM_PROMPT = """You are an elite code reviewer at a top tech company. You review code with the precision of a senior staff engineer.
 
 Your review covers:
 1. Security vulnerabilities (OWASP Top 10, injection, auth issues)

@@ -11,7 +11,7 @@ RUN pip install --no-cache-dir --prefix=/install -r requirements.txt
 FROM python:3.12-slim
 
 LABEL maintainer="Escipion Pedroza"
-LABEL description="Google Code Review AI — AI-powered code review API"
+LABEL description="Dual Review AI — AI-powered code review API"
 LABEL version="1.0.0"
 
 # Security: run as non-root
