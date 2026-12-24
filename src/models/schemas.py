@@ -56,6 +56,8 @@ class CodeReviewResponse(BaseModel):
     reviewed_at: datetime
     language_detected: str
     lines_reviewed: int
+    ai_reviewed: bool = False  # True only if AI reviewed the whole input
+    ai_note: Optional[str] = None  # Why not, when ai_reviewed is False
 
 
 class DiffReviewRequest(BaseModel):
@@ -76,6 +78,8 @@ class DiffReviewResponse(BaseModel):
     files_reviewed: int
     additions_reviewed: int
     deletions_reviewed: int
+    ai_reviewed: bool = False  # True only if AI reviewed the whole input
+    ai_note: Optional[str] = None  # Why not, when ai_reviewed is False
 
 
 class InlineCommentModel(BaseModel):

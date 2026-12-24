@@ -9,6 +9,7 @@ class Settings(BaseSettings):
     gemini_api_key: str = ""
     openai_api_key: str = ""
     default_provider: str = "gemini"  # "gemini" or "openai"
+    ai_timeout_seconds: float = 120
 
     # Server
     host: str = "0.0.0.0"
