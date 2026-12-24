@@ -58,6 +58,121 @@ def detect_language(code: str, filename: Optional[str] = None) -> Language:
     return Language.PYTHON  # Default fallback
 
 
+_STRING_STARTS = {
+    Language.PYTHON: re.compile(r'#|"""|\'\'\'|"|\''),
+    Language.JAVASCRIPT: re.compile(r'//|/\*|"|\'|`'),
+}
+_CLOSERS = {'"""': '"""', "'''": "'''", "/*": "*/", "`": "`"}
+_QUOTED_BODY = {
+    '"': re.compile(r'(?:[^"\\\n]|\\.)*'),
+    "'": re.compile(r"(?:[^'\\\n]|\\.)*"),
+}
+
+
+def blank_comments_and_strings(code: str, lang: Language) -> str:
+    """Replace comment and string contents with spaces, keeping line numbers.
+
+    Lets rules look for calls without tripping over prose. This is a light
+    scanner, not a parser. When unsure it leaves the text alone, because a
+    false alarm beats hiding real code: strings that interpolate values are
+    kept, and so is everything after an opener that is never closed (common in
+    diffs, which may hold only one end of a docstring).
+    """
+    starts = _STRING_STARTS.get(
+        Language.PYTHON if lang == Language.PYTHON else Language.JAVASCRIPT
+    )
+    out: list[str] = []
+    never_closed: set[str] = set()
+    pos = 0
+
+    def blank(text: str) -> str:
+        return re.sub(r'[^\n]', ' ', text)
+
+    while True:
+        match = starts.search(code, pos)
+        if not match:
+            out.append(code[pos:])
+            return "".join(out)
+        opener, body = match.group(0), match.end()
+        out.append(code[pos:body])
+
+        if opener in ("#", "//"):
+            end = code.find("\n", body)
+            end = len(code) if end == -1 else end
+            out.append(blank(code[body:end]))
+            pos = end
+            # The marker itself is not code either
+            out[-2] = out[-2][:-len(opener)] + " " * len(opener)
+            continue
+
+        if opener in _QUOTED_BODY:
+            end = _QUOTED_BODY[opener].match(code, body).end()
+            closed = code.startswith(opener, end)
+        else:
+            closer = _CLOSERS[opener]
+            end = -1 if opener in never_closed else code.find(closer, body)
+            closed = end != -1
+            if not closed:
+                never_closed.add(opener)
+                pos = body
+                continue
+            opener = closer
+
+        content = code[body:end]
+        is_fstring = lang == Language.PYTHON and re.search(
+            r'(?i)(?<![a-z0-9_])(?:f|rf|fr)$', code[max(0, match.start() - 3):match.start()]
+        )
+        interpolates = ("{" in content) if is_fstring else (
+            opener == "`" and "${" in content
+        )
+        out.append(content if interpolates or not closed else blank(content))
+        pos = end
+        if closed:
+            out.append(opener)
+            pos += len(opener)
+
+
+_SQL_STATEMENT = re.compile(
+    r'\b(?:SELECT|INSERT|UPDATE|DELETE)\b'  # Uppercase reads as SQL by itself
+    r'|\b(?i:insert\s+into|delete\s+from)\b'
+)
+_SQL_LOWERCASE = (("select", "from"), ("update", "set"))
+_SQL_CONCAT = re.compile(
+    r'["\']\s*(?:\+|%(?!=))\s*[\w(\[{]'  # "..." + value, "..." % value
+    r'|\+\s*(?:request|req|user|input|params)'
+    r'|["\']\.format\('
+)
+
+
+def _builds_sql_from_values(line: str, code_only: str) -> bool:
+    """Tell whether a line puts values into a SQL string.
+
+    `code_only` is the same line with string contents blanked, so that SQL
+    such as LIKE '%x%' is not mistaken for Python's % operator.
+
+    Searches run one after another instead of as a single `.*` pattern, which
+    would take quadratic time on long lines.
+    """
+    found = _SQL_STATEMENT.search(line)
+    start = found.start() if found else -1
+    if start == -1:
+        # Lowercase words are ordinary English unless the clause follows
+        for verb, clause in _SQL_LOWERCASE:
+            word = re.search(rf'(?i)\b{verb}\s', line)
+            if word and re.search(rf'(?i)\s{clause}\s', line[word.end() - 1:]):
+                start = word.start()
+                break
+    if start == -1:
+        return False
+
+    before, after = line[:start], line[start:]
+    if "{" in after and re.search(r'(?i)(?<![a-z0-9_])(?:f|rf|fr)["\']', before):
+        return True
+    if "${" in after and "`" in before:
+        return True
+    return bool(_SQL_CONCAT.search(code_only[start:]))
+
+
 def run_static_checks(code: str, language: Language) -> list[ReviewFinding]:
     """Run language-aware static checks. Fast, free, deterministic."""
     from src.core.language_rules import run_language_rules
@@ -79,6 +194,7 @@ def run_static_checks(code: str, language: Language) -> list[ReviewFinding]:
 def run_security_checks(code: str, lines: list[str], lang: Language) -> list[ReviewFinding]:
     """Security-focused static checks."""
     findings = []
+    code_only = blank_comments_and_strings(code, lang).split("\n")
 
     # Hardcoded secrets
     secret_patterns = [
@@ -102,29 +218,23 @@ def run_security_checks(code: str, lines: list[str], lang: Language) -> list[Rev
 
     # SQL injection patterns
     if lang in (Language.PYTHON, Language.JAVASCRIPT, Language.TYPESCRIPT, Language.JAVA):
-        sql_patterns = [
-            r'f["\'].*(?:SELECT|INSERT|UPDATE|DELETE).*\{',
-            r'(?:SELECT|INSERT|UPDATE|DELETE).*\+\s*(?:request|req|user|input|params)',
-            r'\.format\(.*(?:SELECT|INSERT|UPDATE|DELETE)',
-            r'%s.*(?:SELECT|INSERT|UPDATE|DELETE)',
-        ]
-        for pattern in sql_patterns:
-            for i, line in enumerate(lines):
-                if re.search(pattern, line, re.IGNORECASE):
-                    findings.append(ReviewFinding(
-                        severity=Severity.CRITICAL,
-                        category="security",
-                        line=i + 1,
-                        title="Potential SQL Injection",
-                        description="String interpolation in SQL query. Use parameterized queries.",
-                        suggestion="Use query parameters (?, %s) instead of string formatting.",
-                        code_snippet=line.strip()[:80],
-                    ))
+        for i, line in enumerate(lines):
+            if code_only[i].strip() and _builds_sql_from_values(line, code_only[i]):
+                findings.append(ReviewFinding(
+                    severity=Severity.CRITICAL,
+                    category="security",
+                    line=i + 1,
+                    title="Potential SQL Injection",
+                    description="String interpolation in SQL query. Use parameterized queries.",
+                    suggestion="Use query parameters (?, %s) instead of string formatting.",
+                    code_snippet=line.strip()[:80],
+                ))
 
     # eval/exec usage
     if lang == Language.PYTHON:
         for i, line in enumerate(lines):
-            if re.search(r'\b(?:eval|exec)\s*\(', line):
+            # Not methods such as PyTorch's model.eval() or cursor.exec()
+            if re.search(r'(?<![\w.])(?:builtins\.)?(?:eval|exec)\s*\(', code_only[i]):
                 findings.append(ReviewFinding(
                     severity=Severity.CRITICAL,
                     category="security",
@@ -138,7 +248,10 @@ def run_security_checks(code: str, lines: list[str], lang: Language) -> list[Rev
     # Unsafe deserialization
     if lang == Language.PYTHON:
         for i, line in enumerate(lines):
-            if re.search(r'pickle\.loads?\(|yaml\.load\([^)]*(?:Loader|$)', line):
+            if re.search(r'pickle\.loads?\(', code_only[i]) or (
+                re.search(r'\byaml\.load\(', code_only[i])
+                and not re.search(r'\bC?(?:Safe|Base)Loader\b', code_only[i])
+            ):
                 findings.append(ReviewFinding(
                     severity=Severity.HIGH,
                     category="security",
@@ -159,8 +272,8 @@ def _check_complexity(code: str, lines: list[str], lang: Language) -> list[Revie
     # Long functions
     func_pattern = {
         Language.PYTHON: r'^(?:def |async def )\w+',
-        Language.JAVASCRIPT: r'(?:function |const \w+ = (?:async )?\(|(?:async )?(?:\w+)\s*\()',
-        Language.TYPESCRIPT: r'(?:function |const \w+ = (?:async )?\(|(?:async )?(?:\w+)\s*\()',
+        Language.JAVASCRIPT: r'(?:function |const \w+ = (?:async )?\(|\b\w+\s*\()',
+        Language.TYPESCRIPT: r'(?:function |const \w+ = (?:async )?\(|\b\w+\s*\()',
         Language.GO: r'^func ',
         Language.JAVA: r'(?:public|private|protected)\s+\w+\s+\w+\s*\(',
         Language.RUST: r'^(?:pub )?fn ',
@@ -221,7 +334,7 @@ def _check_quality(code: str, lines: list[str], lang: Language) -> list[ReviewFi
     # Empty catch/except blocks
     if lang == Language.PYTHON:
         for i, line in enumerate(lines):
-            if re.search(r'except.*:', line.strip()):
+            if re.match(r'except\b.*:', line.strip()):
                 if i + 1 < len(lines) and re.search(r'^\s*pass\s*$', lines[i + 1]):
                     findings.append(ReviewFinding(
                         severity=Severity.HIGH,
@@ -249,7 +362,8 @@ def _check_quality(code: str, lines: list[str], lang: Language) -> list[ReviewFi
 
     # Magic numbers
     for i, line in enumerate(lines):
-        if re.search(r'(?<!=\s)(?<![<>!=])\b(?:if|while|for|return)\b.*\b\d{2,}\b', line):
+        keyword = re.search(r'(?<!=\s)(?<![<>!=])\b(?:if|while|for|return)\b', line)
+        if keyword and re.search(r'\b\d{2,}\b', line[keyword.end():]):
             if not re.search(r'(?:#|//|/\*)', line):  # Skip commented lines
                 findings.append(ReviewFinding(
                     severity=Severity.LOW,

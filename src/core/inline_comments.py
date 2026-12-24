@@ -173,8 +173,8 @@ def _generate_python_suggestions(
                 ))
 
         # String concatenation in loops
-        if re.search(r'(\w+)\s*\+=\s*["\']', stripped) or re.search(
-            r'(\w+)\s*=\s*(\w+)\s*\+\s*["\']', stripped
+        if re.search(r'\w\s*\+=\s*["\']', stripped) or re.search(
+            r'\w\s*=\s*\w+\s*\+\s*["\']', stripped
         ):
             comments.append(InlineComment(
                 line=i + 1,

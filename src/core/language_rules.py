@@ -254,7 +254,7 @@ def _typescript_rules(code: str, lines: list[str]) -> list[ReviewFinding]:
             ))
 
         # Non-null assertion (!) overuse
-        if re.search(r'\w+!\.\w+', stripped) or re.search(r'\w+!\[', stripped):
+        if re.search(r'\w!\.\w', stripped) or re.search(r'\w!\[', stripped):
             findings.append(ReviewFinding(
                 severity=Severity.LOW,
                 category="logic",
