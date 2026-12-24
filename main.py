@@ -35,13 +35,16 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-app.add_middleware(
-    CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
-)
+# Off by default: otherwise any website open in the user's browser could read
+# their review history and spend their AI key.
+cors_origins = [o.strip() for o in settings.cors_origins.split(",") if o.strip()]
+if cors_origins:
+    app.add_middleware(
+        CORSMiddleware,
+        allow_origins=cors_origins,
+        allow_methods=["*"],
+        allow_headers=["*"],
+    )
 
 app.include_router(router)
 
@@ -52,6 +55,5 @@ if __name__ == "__main__":
         "main:app",
         host=settings.host,
         port=settings.port,
-        log_level=settings.log_level,
-        reload=True,
+        log_level=settings.log_level.lower(),
     )

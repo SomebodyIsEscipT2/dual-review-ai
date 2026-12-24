@@ -1,23 +1,21 @@
-version: "3.8"
-
 services:
   api:
     build:
       context: .
       dockerfile: Dockerfile
     ports:
-      - "${PORT:-8000}:8000"
+      - "${HOST:-127.0.0.1}:${PORT:-8000}:8000"
+    # Values come from .env when present; the file is optional
     environment:
       - GEMINI_API_KEY=${GEMINI_API_KEY:-}
       - OPENAI_API_KEY=${OPENAI_API_KEY:-}
       - DEFAULT_PROVIDER=${DEFAULT_PROVIDER:-gemini}
-      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - AI_TIMEOUT_SECONDS=${AI_TIMEOUT_SECONDS:-120}
+      - CORS_ORIGINS=${CORS_ORIGINS:-}
       - GITHUB_WEBHOOK_SECRET=${GITHUB_WEBHOOK_SECRET:-}
       - LOG_LEVEL=${LOG_LEVEL:-info}
       - HOST=0.0.0.0
       - PORT=8000
-    env_file:
-      - .env
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/v1/health')"]

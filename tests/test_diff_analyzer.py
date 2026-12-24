@@ -252,3 +252,115 @@ class TestAnalyzeDiffEndpoint:
         })
         data = resp.json()
         assert 0 <= data["score"] <= 100
+
+
+# ── Real-world diffs ───────────────────────────────────────────────
+
+class TestRealWorldDiffs:
+    def test_plain_diff_without_git_header(self):
+        """The example from the README, as produced by `diff -u`."""
+        result = analyze_diff(
+            "--- a/app.py\n+++ b/app.py\n@@ -1,2 +1,4 @@\n import os\n"
+            "+import pickle\n+data = pickle.loads(request.data)\n"
+            ' query = "SELECT * FROM users"'
+        )
+        assert result.files_changed == 1
+        assert [(f.file, f.line, f.title) for f in result.findings] == [
+            ("app.py", 3, "Unsafe Deserialization")
+        ]
+
+    def test_plain_multi_file_diff_with_timestamps(self):
+        files = parse_unified_diff(
+            "--- old/x.py\t2026-01-01 00:00:00\n+++ new/x.py\t2026-01-02 00:00:00\n"
+            "@@ -1 +1 @@\n-a\n+b\n"
+            "--- a/y.js\n+++ b/y.js\n@@ -1 +1 @@\n-a\n+b\n"
+        )
+        assert [f.filename for f in files] == ["new/x.py", "y.js"]
+        assert [len(f.additions) for f in files] == [1, 1]
+
+    def test_changed_lines_that_look_like_file_headers(self):
+        """Removing `-- x` / adding `++ y` yields `--- x` / `+++ y`."""
+        files = parse_unified_diff(
+            "diff --git a/q.sql b/q.sql\n--- a/q.sql\n+++ b/q.sql\n"
+            "@@ -1,3 +1,3 @@\n--- old comment\n+++ new text\n a\n-b\n+c\n"
+        )
+        assert [f.filename for f in files] == ["q.sql"]
+        assert files[0].additions == [(1, "++ new text"), (3, "c")]
+        assert [text for _, text in files[0].deletions] == ["-- old comment", "b"]
+
+    def test_header_lookalike_at_end_of_hunk(self):
+        files = parse_unified_diff(
+            "--- a/q.sql\n+++ b/q.sql\n@@ -1 +1 @@\n--- old\n+++ new\n"
+            "@@ -9 +9 @@\n-x\n+y\n"
+        )
+        assert len(files) == 1
+        assert files[0].additions == [(1, "++ new"), (9, "y")]
+
+    def test_overstated_hunk_count_does_not_swallow_next_file(self):
+        files = parse_unified_diff(
+            "--- a/a.py\n+++ b/a.py\n@@ -1,9 +1,9 @@\n+x\n"
+            "--- a/b.py\n+++ b/b.py\n@@ -1 +1 @@\n+y\n"
+        )
+        assert [(f.filename, f.additions) for f in files] == [
+            ("a.py", [(1, "x")]), ("b.py", [(1, "y")])
+        ]
+
+    def test_non_ascii_filename(self):
+        """Git quotes these; the changes used to land on the previous file."""
+        files = parse_unified_diff(
+            "diff --git a/a.py b/a.py\n--- a/a.py\n+++ b/a.py\n@@ -1 +1,2 @@\n a\n+b\n"
+            'diff --git "a/\\303\\274.py" "b/\\303\\274.py"\n'
+            '--- "a/\\303\\274.py"\n+++ "b/\\303\\274.py"\n@@ -1 +1,2 @@\n a\n+c\n'
+        )
+        assert [(f.filename, f.additions) for f in files] == [
+            ("a.py", [(2, "b")]), ("ü.py", [(2, "c")])
+        ]
+        assert files[1].language == Language.PYTHON
+
+    def test_rename_delete_binary_and_no_newline(self):
+        files = parse_unified_diff(
+            "diff --git a/old.py b/new.py\nsimilarity index 100%\n"
+            "rename from old.py\nrename to new.py\n"
+            "diff --git a/gone.py b/gone.py\ndeleted file mode 100644\n"
+            "--- a/gone.py\n+++ /dev/null\n@@ -1 +0,0 @@\n-x\n"
+            "diff --git a/x b/y.bin b/x b/y.bin\n"
+            "Binary files a/x b/y.bin and b/x b/y.bin differ\n"
+            "diff --git a/n.py b/n.py\n--- a/n.py\n+++ b/n.py\n@@ -1 +1,2 @@\n"
+            "-a\n\\ No newline at end of file\n+a\n+b\n\\ No newline at end of file\n"
+        )
+        assert [f.filename for f in files] == ["new.py", "gone.py", "x b/y.bin", "n.py"]
+        assert len(files[1].deletions) == 1
+        assert files[3].additions == [(1, "a"), (2, "b")]
+
+    def test_crlf_and_stripped_blank_context_keep_line_numbers(self):
+        diff = "--- a/a.py\n+++ b/a.py\n@@ -5,3 +5,4 @@\n a = 1\n\n b = 2\n+eval(x)\n"
+        for text in (diff, diff.replace("\n", "\r\n")):
+            files = parse_unified_diff(text)
+            assert files[0].filename == "a.py"
+            assert files[0].additions == [(8, "eval(x)")]
+
+    def test_non_code_files_only_get_security_rules(self):
+        result = analyze_diff(
+            "--- a/README.md\n+++ b/README.md\n@@ -1 +1,4 @@\n a\n"
+            "+assert that you waited for 30 seconds\n+print(this)\n"
+            '+api_key = "abcdefghijkl"\n'
+        )
+        assert [(f.line, f.title) for f in result.findings] == [
+            (4, "Hardcoded Secret Detected")
+        ]
+
+    def test_whole_file_rules_do_not_run_on_fragments(self):
+        result = analyze_diff(
+            "--- a/a.py\n+++ b/a.py\n@@ -1 +1,2 @@\n a\n+setup(name)\n"
+        )
+        assert result.findings == []
+
+    def test_text_that_is_not_a_diff_is_not_praised(self):
+        result = analyze_diff("hello world")
+        assert result.files_changed == 0
+        assert "Is this a unified diff" in result.summary
+
+    @pytest.mark.parametrize("name", ["a.jsx", "a.mjs", "a.cjs"])
+    def test_javascript_extensions(self, name):
+        files = parse_unified_diff(f"--- a/{name}\n+++ b/{name}\n@@ -1 +1 @@\n-a\n+b\n")
+        assert files[0].language == Language.JAVASCRIPT
