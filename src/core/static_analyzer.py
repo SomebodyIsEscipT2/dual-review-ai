@@ -4,29 +4,42 @@ These checks run first. AI only handles what static analysis can't.
 This keeps costs down and latency low.
 """
 
+import os
 import re
 from typing import Optional
 from src.models.schemas import ReviewFinding, Severity, Language
 
 
+_EXTENSIONS = {
+    ".py": Language.PYTHON,
+    ".js": Language.JAVASCRIPT,
+    ".jsx": Language.JAVASCRIPT,
+    ".mjs": Language.JAVASCRIPT,
+    ".cjs": Language.JAVASCRIPT,
+    ".ts": Language.TYPESCRIPT,
+    ".tsx": Language.TYPESCRIPT,
+    ".go": Language.GO,
+    ".java": Language.JAVA,
+    ".rs": Language.RUST,
+    ".cpp": Language.CPP,
+    ".cc": Language.CPP,
+    ".c": Language.CPP,
+    ".h": Language.CPP,
+    ".hpp": Language.CPP,
+}
+
+
+def language_from_filename(filename: str) -> Optional[Language]:
+    """Look up the language for a filename, or None if the type is unknown."""
+    return _EXTENSIONS.get(os.path.splitext(filename)[1].lower())
+
+
 def detect_language(code: str, filename: Optional[str] = None) -> Language:
     """Detect programming language from content and filename."""
     if filename:
-        ext_map = {
-            ".py": Language.PYTHON,
-            ".js": Language.JAVASCRIPT,
-            ".ts": Language.TYPESCRIPT,
-            ".tsx": Language.TYPESCRIPT,
-            ".go": Language.GO,
-            ".java": Language.JAVA,
-            ".rs": Language.RUST,
-            ".cpp": Language.CPP,
-            ".cc": Language.CPP,
-            ".c": Language.CPP,
-        }
-        for ext, lang in ext_map.items():
-            if filename.endswith(ext):
-                return lang
+        lang = language_from_filename(filename)
+        if lang:
+            return lang
 
     # Content-based detection
     if "def " in code and ("import " in code or "print(" in code):
@@ -53,7 +66,7 @@ def run_static_checks(code: str, language: Language) -> list[ReviewFinding]:
     lines = code.split("\n")
 
     # Universal checks (all languages)
-    findings.extend(_check_security(code, lines, language))
+    findings.extend(run_security_checks(code, lines, language))
     findings.extend(_check_complexity(code, lines, language))
     findings.extend(_check_quality(code, lines, language))
 
@@ -63,7 +76,7 @@ def run_static_checks(code: str, language: Language) -> list[ReviewFinding]:
     return findings
 
 
-def _check_security(code: str, lines: list[str], lang: Language) -> list[ReviewFinding]:
+def run_security_checks(code: str, lines: list[str], lang: Language) -> list[ReviewFinding]:
     """Security-focused static checks."""
     findings = []
 
