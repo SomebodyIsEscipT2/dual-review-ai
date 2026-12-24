@@ -2,6 +2,7 @@
 
 import hashlib
 import hmac
+import json
 import logging
 import time
 from datetime import datetime
@@ -319,7 +320,7 @@ async def github_webhook(
     x_hub_signature_256: str = Header(None, alias="X-Hub-Signature-256"),
     x_github_event: str = Header(None, alias="X-GitHub-Event"),
 ):
-    """GitHub webhook endpoint for auto-review on PR events."""
+    """Verify and acknowledge GitHub PR events. Does not review the PR itself."""
     if not settings.github_webhook_secret:
         raise HTTPException(status_code=500, detail="GitHub webhook secret not configured")
 
@@ -332,19 +333,27 @@ async def github_webhook(
             body,
             hashlib.sha256,
         ).hexdigest()
-        if not hmac.compare_digest(expected, x_hub_signature_256):
+        if not hmac.compare_digest(expected.encode(), x_hub_signature_256.encode()):
             raise HTTPException(status_code=401, detail="Invalid webhook signature")
     else:
         raise HTTPException(status_code=401, detail="Missing webhook signature")
 
-    payload = await request.json()
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        payload = None
+    if not isinstance(payload, dict):
+        raise HTTPException(
+            status_code=400,
+            detail="Body must be a JSON object; set the webhook's content type to application/json",
+        )
     _stats["webhook_events"] += 1
 
     # Handle PR events
     if x_github_event == "pull_request":
         action = payload.get("action", "")
         if action in ("opened", "synchronize"):
-            pr = payload.get("pull_request", {})
+            pr = payload.get("pull_request") or {}
             pr_number = pr.get("number")
             pr_title = pr.get("title", "")
             logger.info(f"Received PR #{pr_number}: {pr_title}")
