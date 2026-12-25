@@ -3,7 +3,8 @@
 import asyncio
 import json
 import threading
-from http.server import BaseHTTPRequestHandler, HTTPServer
+import time
+from http.server import BaseHTTPRequestHandler, HTTPServer, ThreadingHTTPServer
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -161,6 +162,100 @@ async def test_openai_request_is_valid_for_gpt5(monkeypatch):
         server.server_close()
     assert result.ai_note is None
     assert result.ai_reviewed is True
+
+
+class FakeGemini(BaseHTTPRequestHandler):
+    """Local stand-in that records requests and plays back scripted replies."""
+
+    def do_POST(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.server.requests.append((self.path, self.headers.get("x-goog-api-key"), body))
+        status, reply = self.server.replies.pop(0)
+        if status is None:
+            self.server.release.wait(10)
+            return
+        data = json.dumps(reply).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def log_message(self, *args):
+        pass
+
+
+@pytest.fixture
+def gemini(monkeypatch):
+    """The real SDK, talking to a local server instead of Google."""
+    server = ThreadingHTTPServer(("127.0.0.1", 0), FakeGemini)
+    server.requests, server.replies, server.release = [], [], threading.Event()
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    monkeypatch.setenv("GOOGLE_GEMINI_BASE_URL", f"http://127.0.0.1:{server.server_port}")
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    monkeypatch.setenv("GOOGLE_API_KEY", "another-key")
+    monkeypatch.setenv("GOOGLE_GENAI_USE_VERTEXAI", "true")
+    with _settings(gemini_api_key="test-key"):
+        yield server
+    server.release.set()
+    server.shutdown()
+    server.server_close()
+
+
+def _gemini_reply(text):
+    return 200, {"candidates": [{
+        "content": {"role": "model", "parts": [{"text": text}]}, "finishReason": "STOP",
+    }]}
+
+
+@pytest.mark.asyncio
+async def test_gemini_request(gemini):
+    gemini.replies.append(_gemini_reply(json.dumps({"findings": [FINDING]})))
+    result = await review_code(CodeReviewRequest(code="marker = 2"))
+    assert result.ai_reviewed is True
+    assert [f.title for f in result.findings] == ["Injection"]
+
+    [(path, key, body)] = gemini.requests
+    assert path.endswith("/models/gemini-2.5-flash:generateContent")
+    assert key == "test-key"
+    assert body["systemInstruction"]["parts"][0]["text"] == review_service.SYSTEM_PROMPT
+    [content] = body["contents"]
+    assert "marker = 2" in content["parts"][0]["text"]
+    assert body["generationConfig"] == {
+        "temperature": 0.2, "maxOutputTokens": review_service.MAX_OUTPUT_TOKENS,
+    }
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("reply,note", [
+    ((200, {"promptFeedback": {"blockReason": "SAFETY"}}), "could not be read"),
+    ((400, {"error": {"code": 400, "message": "API key not valid"}}), "failed"),
+])
+async def test_gemini_failure_is_reported(gemini, reply, note):
+    gemini.replies.append(reply)
+    result = await review_code(CodeReviewRequest(code="y = 2"))
+    assert result.ai_reviewed is False
+    assert note in result.ai_note
+    assert len(gemini.requests) == 1
+
+
+@pytest.mark.asyncio
+async def test_overloaded_gemini_is_tried_again(gemini):
+    gemini.replies += [(503, {"error": {"code": 503, "message": "busy"}}), _gemini_reply(CLEAN)]
+    result = await review_code(CodeReviewRequest(code="y = 2"))
+    assert result.ai_reviewed is True
+    assert len(gemini.requests) == 2
+
+
+@pytest.mark.asyncio
+async def test_slow_gemini_times_out(gemini):
+    gemini.replies.append((None, None))
+    with patch.object(review_service.settings, "ai_timeout_seconds", 1):
+        start = time.perf_counter()
+        result = await review_code(CodeReviewRequest(code="y = 2"))
+    assert "timed out" in result.ai_note
+    assert time.perf_counter() - start < 5
+    assert len(gemini.requests) == 1
 
 
 @pytest.mark.asyncio

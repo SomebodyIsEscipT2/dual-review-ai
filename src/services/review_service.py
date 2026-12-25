@@ -247,13 +247,27 @@ async def _call_ai(prompt: str) -> str:
 
 async def _call_gemini(prompt: str) -> str:
     """Call Google Gemini API."""
-    import google.generativeai as genai
-    genai.configure(api_key=settings.gemini_api_key)
-    model = genai.GenerativeModel("gemini-2.5-flash")
-    response = await model.generate_content_async(
-        [SYSTEM_PROMPT, prompt],
-        generation_config={"temperature": 0.2, "max_output_tokens": MAX_OUTPUT_TOKENS},
+    from google import genai
+    from google.genai import types
+
+    client = genai.Client(
+        api_key=settings.gemini_api_key,
+        vertexai=False,  # Else an environment variable can send code elsewhere
+        http_options=types.HttpOptions(
+            # Off by default; an overloaded model is worth another try
+            retry_options=types.HttpRetryOptions(attempts=5, http_status_codes=[503]),
+        ),
     )
+    async with client.aio as session:
+        response = await session.models.generate_content(
+            model="gemini-2.5-flash",
+            contents=prompt,
+            config=types.GenerateContentConfig(
+                system_instruction=SYSTEM_PROMPT,
+                temperature=0.2,
+                max_output_tokens=MAX_OUTPUT_TOKENS,
+            ),
+        )
     return response.text
 
 
