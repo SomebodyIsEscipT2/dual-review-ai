@@ -25,7 +25,7 @@ Code reviews are inconsistent. Junior devs miss security flaws. Senior devs don'
 - 🌐 **Multi-Language** — Specific rules for Python, JavaScript and TypeScript, basic checks for Go, Java, Rust and C++
 - 📝 **Inline Comments** — Line-by-line comments from the static rules, with severity levels and suggestions
 - 📊 **Git Diff Analysis** — Review only changed lines in a diff, focused and efficient
-- 📈 **Review History & Analytics** — Track reviews, most common issues, languages analyzed (kept in memory, reset on restart)
+- 📈 **Review History & Analytics** — Track reviews, most common issues, languages analyzed (the latest 1,000, kept in memory and reset on restart)
 - 🔗 **GitHub Webhook** — Verifies and acknowledges signed PR events. It does not fetch or review the PR yet; send the diff to `/review/diff` for that
 - 📊 **Quality Scoring** — 0-100 score with severity breakdown
 
@@ -79,8 +79,8 @@ docker compose up -d
 ### History & Analytics
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/v1/history` | Review history, filterable by `review_type` and `language` |
-| `GET` | `/api/v1/analytics` | Aggregate stats — top issues, languages, avg scores |
+| `GET` | `/api/v1/history` | Code, diff and inline reviews, newest first. Filter by `review_type` and `language`, page with `limit` (1–1000) and `offset`; `total` counts the matches |
+| `GET` | `/api/v1/analytics` | Aggregate stats over the stored history — top issues, languages, avg scores |
 | `GET` | `/api/v1/stats` | Request counters since startup |
 
 ### Infrastructure
@@ -88,6 +88,10 @@ docker compose up -d
 |--------|----------|-------------|
 | `GET` | `/api/v1/health` | Health check with version and AI provider |
 | `POST` | `/api/v1/webhook/github` | Verifies and acknowledges GitHub PR events |
+
+### Size limits
+
+`code` can be up to 500,000 characters and `diff` up to 1,000,000; longer ones get a `422`. Any request body over 13 MB, the webhook's included, is refused with a `413` before it is read into memory. That leaves room for the longest diff however its JSON is escaped.
 
 ### When the AI review is incomplete
 
@@ -142,6 +146,7 @@ dual-review-ai/
 │   └── settings.py                      # Env-based configuration
 ├── src/
 │   ├── api/
+│   │   ├── body_limit.py                # Request size limit
 │   │   └── routes.py                    # 11 API endpoints
 │   ├── core/
 │   │   ├── static_analyzer.py           # Pattern-based vulnerability detection
@@ -161,7 +166,9 @@ dual-review-ai/
 │   ├── test_language_rules.py
 │   ├── test_diff_analyzer.py
 │   ├── test_history.py
+│   ├── test_history_limits.py
 │   ├── test_routes.py
+│   ├── test_body_limit.py
 │   ├── test_schemas.py
 │   ├── test_review_service.py
 │   ├── test_ai_replies.py

@@ -76,13 +76,14 @@ def blank_comments_and_strings(code: str, lang: Language) -> str:
     scanner, not a parser. When unsure it leaves the text alone, because a
     false alarm beats hiding real code: strings that interpolate values are
     kept, and so is everything after an opener that is never closed (common in
-    diffs, which may hold only one end of a docstring).
+    diffs, which may hold only one end of a docstring). An odd number of triple
+    quotes means one is missing, so none of them can be paired up safely.
     """
     starts = _STRING_STARTS.get(
         Language.PYTHON if lang == Language.PYTHON else Language.JAVASCRIPT
     )
     out: list[str] = []
-    never_closed: set[str] = set()
+    never_closed = {quotes for quotes in ('"""', "'''") if code.count(quotes) % 2}
     pos = 0
 
     def blank(text: str) -> str:
@@ -132,16 +133,89 @@ def blank_comments_and_strings(code: str, lang: Language) -> str:
             pos += len(opener)
 
 
-_SQL_STATEMENT = re.compile(
-    r'\b(?:SELECT|INSERT|UPDATE|DELETE)\b'  # Uppercase reads as SQL by itself
-    r'|\b(?i:insert\s+into|delete\s+from)\b'
+_SQL_UPPERCASE = re.compile(r'\b(?:SELECT|INSERT|UPDATE|DELETE)\b')  # Reads as SQL by itself
+_SQL_INSERT_DELETE = re.compile(r'(?i)\b(?:insert\s+into|delete\s+from)\b')
+_SQL_CLAUSE_PAIRS = tuple(
+    (re.compile(rf'(?i)\b{verb}(?=\s)'), re.compile(rf'(?i)(?<=\s){clause}(?=\s)'))
+    for verb, clause in (("select", "from"), ("update", "set"))
 )
-_SQL_LOWERCASE = (("select", "from"), ("update", "set"))
+# Clauses that ordinary English does not produce
+_SQL_CONDITION = re.compile(
+    r'(?i)\bwhere\s+(?:\S+\s*(?:[=<>!]|\blike\b|\bbetween\b|\bin\s*\(|\bis\s+(?:not\s+)?null\b)|["\'{$%])'
+    r'|\b(?:order|group)\s+by\b'
+    r'|\bjoin\s+\S+\s+(?:(?:as\s+)?\w+\s+)?(?:on|using)\b'
+)
+_WORD_BEFORE = re.compile(r'([A-Za-z]+),?\s+$')
+_WORDS_BEFORE_SQL = frozenset(
+    "union all distinct except intersect minus as exists explain analyze verbose plan "
+    "begin then for returning".split()
+)
+# "from the list", "from a file"; but not an alias, as in "from a where ..."
+_ENGLISH_OBJECT = re.compile(
+    r'(?i)\s*(?:(?:the|your|this|that|these|those|our|my|their)\b(?!\.)'
+    r'|an?\s+(?!(?:where|set|values|join|inner|left|right|full|cross|limit|as|union)\b)[a-z])'
+)
+_ENGLISH_COLUMNS = re.compile(
+    r'(?i)(?:^|[^\w.])(?:(?:the|your|this|that|these|those|an?|any|some|which|at|one|\d+)\s+(?!as\b)[a-z]'
+    r'|[a-z]+\s+(?:of|or|and|to|with)\s+[a-z])'
+)
+_SET_VALUE = re.compile(r'\s*(?:["\'`{$%\\]|[\w.\[\]]+\s*["\'=])')
 _SQL_CONCAT = re.compile(
     r'["\']\s*(?:\+|%(?!=))\s*[\w(\[{]'  # "..." + value, "..." % value
     r'|\+\s*(?:request|req|user|input|params)'
     r'|["\']\.format\('
 )
+
+
+def _sql_start(line: str) -> int:
+    """Find where SQL starts in a line, or -1.
+
+    "select", "update" and the like are also ordinary English, as in "please
+    select a file from the list", so in lowercase the wording around them
+    decides. When it could be either, it counts as SQL.
+    """
+    found = _SQL_UPPERCASE.search(line)
+    if found:
+        return found.start()
+
+    certain = bool(_SQL_CONDITION.search(line))
+
+    def in_a_sentence(pos: int) -> bool:
+        word = _WORD_BEFORE.search(line[max(0, pos - 40):pos])
+        return bool(word) and word.group(1).lower() not in _WORDS_BEFORE_SQL
+
+    for verb in _SQL_INSERT_DELETE.finditer(line):
+        if certain or not (
+            in_a_sentence(verb.start()) or _ENGLISH_OBJECT.match(line, verb.end())
+        ):
+            return verb.start()
+
+    for verb_pattern, clause_pattern in _SQL_CLAUSE_PAIRS:
+        # Pair each clause with the closest verb before it. The stretches in
+        # between never overlap, which keeps this linear.
+        verbs = list(verb_pattern.finditer(line))
+        used = 0
+        for clause in clause_pattern.finditer(line):
+            verb = None
+            while used < len(verbs) and verbs[used].end() < clause.start():
+                verb = verbs[used]
+                used += 1
+            if verb is None:
+                continue
+            if certain:
+                return verbs[0].start()
+            between = line[verb.end():clause.start()].strip()
+            if (
+                not between
+                or in_a_sentence(verb.start())
+                or _ENGLISH_OBJECT.match(line, clause.end())
+                or _ENGLISH_COLUMNS.search(between)
+            ):
+                continue
+            if clause.group(0).lower() == "set" and not _SET_VALUE.match(line, clause.end()):
+                continue
+            return verbs[0].start()
+    return -1
 
 
 def _builds_sql_from_values(line: str, code_only: str) -> bool:
@@ -153,15 +227,7 @@ def _builds_sql_from_values(line: str, code_only: str) -> bool:
     Searches run one after another instead of as a single `.*` pattern, which
     would take quadratic time on long lines.
     """
-    found = _SQL_STATEMENT.search(line)
-    start = found.start() if found else -1
-    if start == -1:
-        # Lowercase words are ordinary English unless the clause follows
-        for verb, clause in _SQL_LOWERCASE:
-            word = re.search(rf'(?i)\b{verb}\s', line)
-            if word and re.search(rf'(?i)\s{clause}\s', line[word.end() - 1:]):
-                start = word.start()
-                break
+    start = _sql_start(line)
     if start == -1:
         return False
 
@@ -171,6 +237,29 @@ def _builds_sql_from_values(line: str, code_only: str) -> bool:
     if "${" in after and "`" in before:
         return True
     return bool(_SQL_CONCAT.search(code_only[start:]))
+
+
+_SECRET_ENTRY = re.compile(
+    r"""(?i)(?:api[_-]?key|secret|password|token)["']\s*:\s*(?:"([^"]{8,})"|'([^']{8,})')"""
+)
+_NOT_A_SECRET = re.compile(
+    r'(?i)\s|://|^/[a-z]|^[<{]|\$\{|\{\{|^\$[a-z_]+$|^%\(|\*{3}|x{4}|\.{3}'
+    r'|your[-_]|example|placeholder|redacted'
+)
+
+
+def _has_secret_entry(line: str) -> bool:
+    """Tell whether a line has an entry such as {"password": "hunter2!x"}.
+
+    Mappings also use these keys for labels, field names and types, so unlike
+    with an assignment the value has to look like a secret: it needs a digit
+    or a symbol.
+    """
+    for entry in _SECRET_ENTRY.finditer(line):
+        value = entry.group(1) or entry.group(2)
+        if re.search(r'\d|[^\w.\-:?…]', value) and not _NOT_A_SECRET.search(value):
+            return True
+    return False
 
 
 def run_static_checks(code: str, language: Language) -> list[ReviewFinding]:
@@ -205,7 +294,9 @@ def run_security_checks(code: str, lines: list[str], lang: Language) -> list[Rev
     ]
     for pattern, msg in secret_patterns:
         for i, line in enumerate(lines):
-            if re.search(pattern, line, re.IGNORECASE):
+            if re.search(pattern, line, re.IGNORECASE) or (
+                pattern is secret_patterns[0][0] and _has_secret_entry(line)
+            ):
                 findings.append(ReviewFinding(
                     severity=Severity.CRITICAL,
                     category="security",
@@ -330,11 +421,13 @@ def _check_complexity(code: str, lines: list[str], lang: Language) -> list[Revie
 def _check_quality(code: str, lines: list[str], lang: Language) -> list[ReviewFinding]:
     """Code quality checks."""
     findings = []
+    if lang == Language.PYTHON:  # Examples in docstrings are not statements
+        code_only = blank_comments_and_strings(code, lang).split("\n")
 
     # Empty catch/except blocks
     if lang == Language.PYTHON:
         for i, line in enumerate(lines):
-            if re.match(r'except\b.*:', line.strip()):
+            if re.match(r'except\b.*:', code_only[i].strip()):
                 if i + 1 < len(lines) and re.search(r'^\s*pass\s*$', lines[i + 1]):
                     findings.append(ReviewFinding(
                         severity=Severity.HIGH,
@@ -349,7 +442,7 @@ def _check_quality(code: str, lines: list[str], lang: Language) -> list[ReviewFi
     # Bare except
     if lang == Language.PYTHON:
         for i, line in enumerate(lines):
-            if re.search(r'^\s*except\s*:', line):
+            if re.search(r'^\s*except\s*:', code_only[i]):
                 findings.append(ReviewFinding(
                     severity=Severity.MEDIUM,
                     category="logic",
@@ -378,7 +471,7 @@ def _check_quality(code: str, lines: list[str], lang: Language) -> list[ReviewFi
     # Print statements in production code
     if lang == Language.PYTHON:
         for i, line in enumerate(lines):
-            if re.search(r'^\s*print\(', line) and "test" not in (lines[0] if lines else "").lower():
+            if re.search(r'^\s*print\(', code_only[i]) and "test" not in (lines[0] if lines else "").lower():
                 findings.append(ReviewFinding(
                     severity=Severity.LOW,
                     category="quality",

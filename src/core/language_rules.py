@@ -8,6 +8,7 @@ common bugs, and best-practice violations.
 import re
 from typing import Optional
 
+from src.core.static_analyzer import blank_comments_and_strings
 from src.models.schemas import Language, ReviewFinding, Severity
 
 
@@ -46,9 +47,12 @@ def _python_rules(code: str, lines: list[str]) -> list[ReviewFinding]:
         List of Python-specific findings.
     """
     findings: list[ReviewFinding] = []
+    # Examples in docstrings are not statements
+    code_only = blank_comments_and_strings(code, Language.PYTHON).split("\n")
 
     for i, line in enumerate(lines):
         stripped = line.strip()
+        statement = code_only[i].strip()
 
         # Type: ignore without explanation
         if "# type: ignore" in stripped and not re.search(
@@ -65,7 +69,7 @@ def _python_rules(code: str, lines: list[str]) -> list[ReviewFinding]:
             ))
 
         # Star imports
-        if re.match(r'^from\s+\S+\s+import\s+\*', stripped):
+        if re.match(r'^from\s+\S+\s+import\s+\*', statement):
             findings.append(ReviewFinding(
                 severity=Severity.MEDIUM,
                 category="maintainability",
@@ -77,7 +81,7 @@ def _python_rules(code: str, lines: list[str]) -> list[ReviewFinding]:
             ))
 
         # assert in production code (not test files)
-        if re.match(r'^assert\s', stripped):
+        if re.match(r'^assert\s', statement):
             findings.append(ReviewFinding(
                 severity=Severity.MEDIUM,
                 category="logic",
@@ -89,7 +93,7 @@ def _python_rules(code: str, lines: list[str]) -> list[ReviewFinding]:
             ))
 
         # Global variable mutation
-        if re.match(r'^global\s', stripped):
+        if re.match(r'^global\s', statement):
             findings.append(ReviewFinding(
                 severity=Severity.MEDIUM,
                 category="maintainability",
@@ -104,7 +108,7 @@ def _python_rules(code: str, lines: list[str]) -> list[ReviewFinding]:
     if re.search(r'^\w+\(', code, re.MULTILINE) and "if __name__" not in code:
         # Only flag if there are top-level calls (not just definitions)
         top_level_calls = [
-            line for line in lines
+            line for line in code_only
             if re.match(r'^[a-zA-Z_]\w*\(', line.strip())
             and not line.strip().startswith("def ")
             and not line.strip().startswith("class ")

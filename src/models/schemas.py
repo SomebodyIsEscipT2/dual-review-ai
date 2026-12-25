@@ -5,6 +5,10 @@ from typing import Optional
 from datetime import datetime
 from enum import Enum
 
+# The request body limit in src/api/body_limit.py is derived from the longest
+MAX_CODE_LENGTH = 500_000
+MAX_DIFF_LENGTH = 1_000_000
+
 
 class Severity(str, Enum):
     CRITICAL = "critical"  # Security vulnerabilities, data loss risks
@@ -40,7 +44,7 @@ class ReviewFinding(BaseModel):
 
 class CodeReviewRequest(BaseModel):
     """Submit code for AI review."""
-    code: str = Field(..., min_length=1, max_length=500000)
+    code: str = Field(..., min_length=1, max_length=MAX_CODE_LENGTH)
     language: Language = Language.AUTO
     filename: Optional[str] = None
     context: Optional[str] = None  # What does this code do?
@@ -62,7 +66,7 @@ class CodeReviewResponse(BaseModel):
 
 class DiffReviewRequest(BaseModel):
     """Review a git diff / PR."""
-    diff: str = Field(..., min_length=1, max_length=1000000)
+    diff: str = Field(..., min_length=1, max_length=MAX_DIFF_LENGTH)
     base_branch: Optional[str] = "main"
     pr_title: Optional[str] = None
     pr_description: Optional[str] = None
@@ -95,7 +99,7 @@ class InlineCommentModel(BaseModel):
 
 class InlineReviewRequest(BaseModel):
     """Submit code for inline review comments."""
-    code: str = Field(..., min_length=1, max_length=500000)
+    code: str = Field(..., min_length=1, max_length=MAX_CODE_LENGTH)
     language: Language = Language.AUTO
     filename: Optional[str] = None
 
@@ -120,7 +124,7 @@ class DiffFileModel(BaseModel):
 
 class DiffAnalysisRequest(BaseModel):
     """Submit a unified diff for focused analysis on changed lines."""
-    diff: str = Field(..., min_length=1, max_length=1000000)
+    diff: str = Field(..., min_length=1, max_length=MAX_DIFF_LENGTH)
     context: Optional[str] = None
 
 

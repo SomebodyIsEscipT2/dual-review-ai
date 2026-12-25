@@ -7,6 +7,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from config import settings
+from src.api.body_limit import BodyLimitMiddleware
 from src.api.routes import router
 
 
@@ -34,6 +35,9 @@ app = FastAPI(
     version="1.0.0",
     lifespan=lifespan,
 )
+
+# Added before CORS, so that browsers can read its 413 answers too
+app.add_middleware(BodyLimitMiddleware)
 
 # Off by default: otherwise any website open in the user's browser could read
 # their review history and spend their AI key.
