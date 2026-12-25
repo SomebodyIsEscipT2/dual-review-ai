@@ -5,10 +5,11 @@ import hmac
 import json
 import logging
 import time
+from collections import Counter
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Sequence, Union
 
-from fastapi import APIRouter, HTTPException, Header, Request
+from fastapi import APIRouter, HTTPException, Header, Query, Request
 
 from config import settings
 from src.core.static_analyzer import run_static_checks, detect_language, calculate_score
@@ -32,7 +33,7 @@ from src.models.schemas import (
     Severity,
 )
 from src.services.review_service import review_code, review_diff
-from src.services.history_service import history_store
+from src.services.history_service import MAX_RECORDS, history_store
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +49,27 @@ _stats = {
     "total_score": 0,
     "started_at": datetime.now().isoformat(),
 }
+
+
+def _log_to_history(
+    review_type: str,
+    language: str,
+    score: int,
+    findings: Sequence[Union[ReviewFinding, InlineCommentModel]],
+    lines_reviewed: int,
+    filename: Optional[str] = None,
+) -> None:
+    """Record a finished review, tallying its findings."""
+    history_store.log_review(
+        review_type=review_type,
+        language=language,
+        score=score,
+        finding_count=len(findings),
+        findings_by_severity=dict(Counter(f.severity.value for f in findings)),
+        categories=list(dict.fromkeys(f.category for f in findings)),
+        lines_reviewed=lines_reviewed,
+        filename=filename,
+    )
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -88,20 +110,11 @@ async def review_code_endpoint(request: CodeReviewRequest):
         _stats["code_reviews"] += 1
         _stats["total_score"] += result.score
 
-        # Log to history
-        sev_counts = {}
-        cat_list = []
-        for f in result.findings:
-            sev_counts[f.severity.value] = sev_counts.get(f.severity.value, 0) + 1
-            if f.category not in cat_list:
-                cat_list.append(f.category)
-        history_store.log_review(
+        _log_to_history(
             review_type="code",
             language=result.language_detected,
             score=result.score,
-            finding_count=len(result.findings),
-            findings_by_severity=sev_counts,
-            categories=cat_list,
+            findings=result.findings,
             lines_reviewed=result.lines_reviewed,
             filename=request.filename,
         )
@@ -122,20 +135,11 @@ async def review_diff_endpoint(request: DiffReviewRequest):
         _stats["total_reviews"] += 1
         _stats["diff_reviews"] += 1
 
-        # Log to history
-        sev_counts = {}
-        cat_list = []
-        for f in result.findings:
-            sev_counts[f.severity.value] = sev_counts.get(f.severity.value, 0) + 1
-            if f.category not in cat_list:
-                cat_list.append(f.category)
-        history_store.log_review(
+        _log_to_history(
             review_type="diff",
             language="unknown",
             score=0,
-            finding_count=len(result.findings),
-            findings_by_severity=sev_counts,
-            categories=cat_list,
+            findings=result.findings,
             lines_reviewed=result.additions_reviewed + result.deletions_reviewed,
         )
 
@@ -193,20 +197,11 @@ async def analyze_diff_endpoint(request: DiffAnalysisRequest):
         _stats["total_reviews"] += 1
         _stats["diff_reviews"] += 1
 
-        # Log to history
-        sev_counts = {}
-        cat_list = []
-        for f in result.findings:
-            sev_counts[f.severity.value] = sev_counts.get(f.severity.value, 0) + 1
-            if f.category not in cat_list:
-                cat_list.append(f.category)
-        history_store.log_review(
+        _log_to_history(
             review_type="diff",
             language="mixed" if len(result.files) > 1 else (result.files[0].language.value if result.files else "unknown"),
             score=result.score,
-            finding_count=len(result.findings),
-            findings_by_severity=sev_counts,
-            categories=cat_list,
+            findings=result.findings,
             lines_reviewed=result.total_additions + result.total_deletions,
         )
 
@@ -228,8 +223,8 @@ async def analyze_diff_endpoint(request: DiffAnalysisRequest):
 
 @router.get("/history")
 async def get_review_history(
-    limit: int = 50,
-    offset: int = 0,
+    limit: int = Query(50, ge=1, le=MAX_RECORDS),
+    offset: int = Query(0, ge=0),
     review_type: Optional[str] = None,
     language: Optional[str] = None,
 ):
@@ -240,7 +235,7 @@ async def get_review_history(
     )
     return {
         "records": [r.model_dump() for r in records],
-        "total": history_store.count,
+        "total": history_store.count_matching(review_type, language),
         "limit": limit,
         "offset": offset,
     }
@@ -298,6 +293,14 @@ async def inline_review_endpoint(request: InlineReviewRequest):
         score = calculate_score(findings_for_score)
 
         _stats["total_reviews"] += 1
+        _log_to_history(
+            review_type="inline",
+            language=lang.value,
+            score=score,
+            findings=comment_models,
+            lines_reviewed=lines_reviewed,
+            filename=request.filename,
+        )
 
         return InlineReviewResponse(
             comments=comment_models,

@@ -6,13 +6,18 @@ common issues, languages, and trends.
 """
 
 import time
-from collections import Counter
+from collections import Counter, deque
 from datetime import datetime
 from typing import Optional
 
 from pydantic import BaseModel, Field
 
 from src.models.schemas import Severity
+
+
+# Bounds on what is kept in memory; the oldest records are dropped first
+MAX_RECORDS = 1000
+MAX_FILENAME_LENGTH = 500
 
 
 class ReviewRecord(BaseModel):
@@ -46,7 +51,7 @@ class ReviewAnalytics(BaseModel):
     """Computed analytics from review history.
 
     Attributes:
-        total_reviews: Total number of reviews performed.
+        total_reviews: Number of reviews in the stored history.
         reviews_by_type: Count per review type.
         reviews_by_language: Count per language.
         avg_score: Average quality score across all code reviews.
@@ -71,12 +76,12 @@ class ReviewHistoryStore:
     """In-memory review history store with analytics.
 
     Provides methods to log reviews, retrieve history, and compute
-    analytics over the stored review data.
+    analytics over the stored review data. Keeps the latest MAX_RECORDS.
     """
 
     def __init__(self) -> None:
         """Initialize the history store with an empty record list."""
-        self._records: list[ReviewRecord] = []
+        self._records: deque[ReviewRecord] = deque(maxlen=MAX_RECORDS)
         self._counter: int = 0
 
     def log_review(
@@ -116,7 +121,7 @@ class ReviewHistoryStore:
             categories=categories,
             lines_reviewed=lines_reviewed,
             timestamp=datetime.now(),
-            filename=filename,
+            filename=filename[:MAX_FILENAME_LENGTH] if filename else filename,
         )
         self._records.append(record)
         return record
@@ -139,16 +144,23 @@ class ReviewHistoryStore:
         Returns:
             Filtered and paginated list of ReviewRecords.
         """
-        records = self._records
-
-        if review_type:
-            records = [r for r in records if r.review_type == review_type]
-        if language:
-            records = [r for r in records if r.language == language]
-
         # Most recent first
-        records = list(reversed(records))
-        return records[offset: offset + limit]
+        return self._matching(review_type, language)[::-1][offset: offset + limit]
+
+    def count_matching(
+        self, review_type: Optional[str] = None, language: Optional[str] = None
+    ) -> int:
+        """Count the records that the same filters give in get_history."""
+        return len(self._matching(review_type, language))
+
+    def _matching(
+        self, review_type: Optional[str], language: Optional[str]
+    ) -> list[ReviewRecord]:
+        return [
+            r for r in self._records
+            if (not review_type or r.review_type == review_type)
+            and (not language or r.language == language)
+        ]
 
     def get_analytics(self) -> ReviewAnalytics:
         """Compute analytics from all stored reviews.
@@ -201,7 +213,7 @@ class ReviewHistoryStore:
             for cat, count in category_counter.most_common(10)
         ]
 
-        recent = list(reversed(self._records[-10:]))
+        recent = list(reversed(self._records))[:10]
 
         return ReviewAnalytics(
             total_reviews=len(self._records),

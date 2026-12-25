@@ -25,7 +25,7 @@ Code reviews are inconsistent. Junior devs miss security flaws. Senior devs don'
 - 🌐 **Multi-Language** — Specific rules for Python, JavaScript and TypeScript, basic checks for Go, Java, Rust and C++
 - 📝 **Inline Comments** — Line-by-line comments from the static rules, with severity levels and suggestions
 - 📊 **Git Diff Analysis** — Review only changed lines in a diff, focused and efficient
-- 📈 **Review History & Analytics** — Track reviews, most common issues, languages analyzed (kept in memory, reset on restart)
+- 📈 **Review History & Analytics** — Track reviews, most common issues, languages analyzed (the latest 1,000, kept in memory and reset on restart)
 - 🔗 **GitHub Webhook** — Verifies and acknowledges signed PR events. It does not fetch or review the PR yet; send the diff to `/review/diff` for that
 - 📊 **Quality Scoring** — 0-100 score with severity breakdown
 
@@ -79,8 +79,8 @@ docker compose up -d
 ### History & Analytics
 | Method | Endpoint | Description |
 |--------|----------|-------------|
-| `GET` | `/api/v1/history` | Review history, filterable by `review_type` and `language` |
-| `GET` | `/api/v1/analytics` | Aggregate stats — top issues, languages, avg scores |
+| `GET` | `/api/v1/history` | Code, diff and inline reviews, newest first. Filter by `review_type` and `language`, page with `limit` (1–1000) and `offset`; `total` counts the matches |
+| `GET` | `/api/v1/analytics` | Aggregate stats over the stored history — top issues, languages, avg scores |
 | `GET` | `/api/v1/stats` | Request counters since startup |
 
 ### Infrastructure
@@ -166,6 +166,7 @@ dual-review-ai/
 │   ├── test_language_rules.py
 │   ├── test_diff_analyzer.py
 │   ├── test_history.py
+│   ├── test_history_limits.py
 │   ├── test_routes.py
 │   ├── test_body_limit.py
 │   ├── test_schemas.py
