@@ -89,6 +89,10 @@ docker compose up -d
 | `GET` | `/api/v1/health` | Health check with version and AI provider |
 | `POST` | `/api/v1/webhook/github` | Verifies and acknowledges GitHub PR events |
 
+### Size limits
+
+`code` can be up to 500,000 characters and `diff` up to 1,000,000; longer ones get a `422`. Any request body over 13 MB, the webhook's included, is refused with a `413` before it is read into memory. That leaves room for the longest diff however its JSON is escaped.
+
 ### When the AI review is incomplete
 
 `/review/code` and `/review/diff` still answer with the static findings if the AI pass can't run. Check `ai_reviewed`: it is `true` only if the AI reviewed the whole input. Otherwise `ai_note` says why: no key, an error, a timeout, or input over the limit (the AI sees the first 10,000 characters of code or 15,000 of a diff; the static rules see all of it).
@@ -142,6 +146,7 @@ dual-review-ai/
 │   └── settings.py                      # Env-based configuration
 ├── src/
 │   ├── api/
+│   │   ├── body_limit.py                # Request size limit
 │   │   └── routes.py                    # 11 API endpoints
 │   ├── core/
 │   │   ├── static_analyzer.py           # Pattern-based vulnerability detection
@@ -162,6 +167,7 @@ dual-review-ai/
 │   ├── test_diff_analyzer.py
 │   ├── test_history.py
 │   ├── test_routes.py
+│   ├── test_body_limit.py
 │   ├── test_schemas.py
 │   ├── test_review_service.py
 │   ├── test_ai_replies.py
